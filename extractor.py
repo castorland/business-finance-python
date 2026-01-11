@@ -171,29 +171,85 @@ class NAVExtractor(DocumentExtractor):
         if not os.path.exists(nav_dir):
             return obligations
 
+        # First, collect all RTF data (ÁFA) and PDF data (járulékok)
+        monthly_data = {}
+
         for item in sorted(os.listdir(nav_dir)):
             item_path = os.path.join(nav_dir, item)
 
-            # Handle RTF files
+            # Handle RTF files (ÁFA info)
             if item.endswith(".rtf"):
                 text = self.extract_rtf_text(item_path)
-                obligation = self.parse_nav_document(text, item, year)
-                if obligation:
-                    obligations.append(obligation)
+                obligation = self.parse_nav_rtf_document(text, item, year)
+                if obligation and obligation.get("month"):
+                    month = obligation["month"]
+                    if month not in monthly_data:
+                        monthly_data[month] = {}
+                    # Merge data - keep existing values, only add new ones
+                    for key, value in obligation.items():
+                        if value is not None and value != 0:
+                            if (
+                                key not in monthly_data[month]
+                                or monthly_data[month].get(key) is None
+                            ):
+                                monthly_data[month][key] = value
 
-            # Handle RTFD folders
+            # Handle RTFD folders (ÁFA info)
             elif item.endswith(".rtfd") and os.path.isdir(item_path):
                 txt_rtf = os.path.join(item_path, "TXT.rtf")
                 if os.path.exists(txt_rtf):
                     text = self.extract_rtf_text(txt_rtf)
-                    obligation = self.parse_nav_document(text, item, year)
-                    if obligation:
-                        obligations.append(obligation)
+                    obligation = self.parse_nav_rtf_document(text, item, year)
+                    if obligation and obligation.get("month"):
+                        month = obligation["month"]
+                        if month not in monthly_data:
+                            monthly_data[month] = {}
+                        # Merge data - keep existing values, only add new ones
+                        for key, value in obligation.items():
+                            if value is not None and value != 0:
+                                if (
+                                    key not in monthly_data[month]
+                                    or monthly_data[month].get(key) is None
+                                ):
+                                    monthly_data[month][key] = value
+
+            # Handle PDF files (járulékok: TB, SZOCHO, SZJA)
+            elif item.endswith(".PDF") and os.path.isfile(item_path):
+                text = self.extract_pdf_text(item_path)
+                jarulek_data = self.parse_nav_pdf_document(text, item, year)
+                if jarulek_data and jarulek_data.get("month"):
+                    month = jarulek_data["month"]
+                    if month not in monthly_data:
+                        monthly_data[month] = {}
+                    # Merge data - keep existing values, only add new ones
+                    for key, value in jarulek_data.items():
+                        if value is not None and value != 0:
+                            if (
+                                key not in monthly_data[month]
+                                or monthly_data[month].get(key) is None
+                            ):
+                                monthly_data[month][key] = value
+
+        # Convert monthly_data to list and recalculate totals
+        for month in sorted(monthly_data.keys()):
+            data = monthly_data[month]
+            # Recalculate total
+            data["total"] = sum(
+                [
+                    data.get("afa", 0) or 0,
+                    data.get("tb", 0) or 0,
+                    data.get("szocho", 0) or 0,
+                    data.get("szja", 0) or 0,
+                ]
+            )
+            obligations.append(data)
 
         return obligations
 
-    def parse_nav_document(self, text: str, filename: str, year: str) -> Optional[Dict]:
-        """Parse NAV document to extract tax obligations"""
+    def parse_nav_rtf_document(
+        self, text: str, filename: str, year: str
+    ) -> Optional[Dict]:
+        """Parse NAV RTF document (accountant emails) to extract ÁFA obligations"""
         if not text:
             return None
 
@@ -311,6 +367,97 @@ class NAVExtractor(DocumentExtractor):
             obligations_dict["arrears_note"] = " | ".join(arrears_section)
         else:
             obligations_dict["has_arrears"] = False
+
+        # Only return if we found at least one amount
+        if obligations_dict["total"] > 0:
+            return obligations_dict
+
+        return None
+
+    def parse_nav_pdf_document(
+        self, text: str, filename: str, year: str
+    ) -> Optional[Dict]:
+        """Parse NAV PDF document to extract járulékok (TB, SZOCHO, SZJA)
+
+        The filename indicates WHEN you pay, not WHAT PERIOD it's for.
+        e.g., 01.PDF = payment due in January (for December data)
+              02.PDF = payment due in February (for January data)
+        """
+        if not text:
+            return None
+
+        # Extract month from filename - this is the payment due month
+        month_match = re.search(r"(\d{2})\.PDF", filename)
+        if not month_match:
+            return None
+
+        payment_due_month = int(month_match.group(1))
+
+        obligations_dict = {
+            "filename": filename,
+            "year": year,
+            "month": payment_due_month,  # Month when payment is due
+            "afa": None,
+            "tb": None,
+            "szocho": None,
+            "szja": None,
+            "total": 0,
+            "source": "pdf_jarulek",
+        }
+
+        # Extract TB-járulék
+        # Format: "Társ.bizt. járulék (átalányadózó egyéni vállalkozó)  18,50% 10032000-06055802          49 358 406"
+        # The last 3 digits are the tax code (406), the first two groups are the amount
+        tb_match = re.search(
+            r"Társ\.bizt\.\s+járulék.*?10032000\s*-?\s*\d+\s+(\d+)\s+(\d+)\s+\d{3}",
+            text,
+        )
+        if tb_match:
+            try:
+                # Combine the two number groups (e.g., "49 358" -> 49358)
+                amount_str = tb_match.group(1) + tb_match.group(2)
+                obligations_dict["tb"] = float(amount_str)
+            except Exception as e:
+                print(f"Error parsing TB in {filename}: {e}")
+
+        # Extract SZOCHO
+        # Format: "Fizetendő szociális hozzájárulási adó (átalányadózó) 10032000-06055912          39 020 258"
+        # The last 3 digits are the tax code (258), the first two groups are the amount
+        # Note: "Fizetendő" may have space before special character
+        szocho_match = re.search(
+            r"Fizetend\s*ő\s+szociális\s+hozzájárulási\s+adó.*?10032000\s*-?\s*\d+\s+(\d+)\s+(\d+)\s+\d{3}",
+            text,
+        )
+        if szocho_match:
+            try:
+                amount_str = szocho_match.group(1) + szocho_match.group(2)
+                obligations_dict["szocho"] = float(amount_str)
+            except Exception as e:
+                print(f"Error parsing SZOCHO in {filename}: {e}")
+
+        # Extract SZJA
+        # Format: "- Fizetendő SZJA (átalányadózó egyéni vállalkozó)  15,00% 10032000-06056353          77 064 103"
+        # The last 3 digits are the tax code (103), the first two groups are the amount
+        # Note: "Fizetendő" may have space before special character, bank account may have spaces
+        szja_match = re.search(
+            r"Fizetend\s*ő\s+SZJA.*?10032\d*\s*\d*\s*-?\s*\d+\s+(\d+)\s+(\d+)\s+\d{3}",
+            text,
+        )
+        if szja_match:
+            try:
+                amount_str = szja_match.group(1) + szja_match.group(2)
+                obligations_dict["szja"] = float(amount_str)
+            except Exception as e:
+                print(f"Error parsing SZJA in {filename}: {e}")
+
+        # Calculate total
+        obligations_dict["total"] = sum(
+            [
+                obligations_dict.get("tb", 0) or 0,
+                obligations_dict.get("szocho", 0) or 0,
+                obligations_dict.get("szja", 0) or 0,
+            ]
+        )
 
         # Only return if we found at least one amount
         if obligations_dict["total"] > 0:
