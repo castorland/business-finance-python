@@ -354,40 +354,43 @@ class BankStatementExtractor(DocumentExtractor):
         transactions = []
         lines = text.split("\n")
 
-        for i, line in enumerate(lines):
-            # Look for NAV payments
+        i = 0
+        while i < len(lines):
+            line = lines[i]
+
+            # Look for NAV payments - check current line and next few lines
             if "NAV" in line.upper():
-                # Extract date
-                date_match = re.search(r"(\d{4})\.(\d{2})\.(\d{2})", line)
+                # Combine this line and next 5 lines to handle multi-line transactions
+                block = " ".join(lines[i : min(i + 6, len(lines))])
 
-                # Extract amount (negative for outgoing)
-                amount_match = re.search(r"-?([\d\s]+[,.]?\d*)", line)
-
-                # Determine payment type
+                # Determine payment type from the block
                 payment_type = None
-                if "ÁFA" in line.upper() or "AFA" in line.upper():
+                if "ÁFA" in block.upper() or "AFA" in block.upper():
                     payment_type = "afa"
-                elif "TB" in line.upper():
-                    payment_type = "tb"
-                elif "SZOCHO" in line.upper():
+                elif "SZOCHO" in block.upper():
                     payment_type = "szocho"
-                elif "SZJA" in line.upper():
+                elif "TB" in block.upper() and "SZOCHO" not in block.upper():
+                    payment_type = "tb"
+                elif "SZJA" in block.upper():
                     payment_type = "szja"
                 else:
                     payment_type = "other_nav"
+
+                # Extract date from the block
+                date_match = re.search(r"(\d{4})\.(\d{2})\.(\d{2})", block)
+
+                # Extract amount (look for negative amounts which are outgoing payments)
+                amount_match = re.search(r"-(\d{1,3}(?:\.\d{3})*),(\d{2})", block)
 
                 if date_match and amount_match:
                     try:
                         year_t, month_t, day_t = date_match.groups()
                         date = f"{year_t}-{month_t}-{day_t}"
 
-                        amount_str = (
-                            amount_match.group(1)
-                            .replace(" ", "")
-                            .replace(".", "")
-                            .replace(",", ".")
-                        )
-                        amount = abs(float(amount_str))
+                        # Parse amount: remove thousand separators, convert comma to dot
+                        amount_int = amount_match.group(1).replace(".", "")
+                        amount_decimal = amount_match.group(2)
+                        amount = float(f"{amount_int}.{amount_decimal}")
 
                         transactions.append(
                             {
@@ -401,8 +404,10 @@ class BankStatementExtractor(DocumentExtractor):
                             }
                         )
                     except Exception as e:
-                        print(f"Error parsing transaction: {e}")
-                        continue
+                        print(f"Error parsing transaction in {filename}: {e}")
+                        print(f"Block: {block[:200]}")
+
+            i += 1
 
         return transactions
 
