@@ -14,6 +14,8 @@ It shows you side-by-side what you earned, what you should have paid, and what y
 ## Features
 
 - 📄 Automatic PDF and RTF extraction
+- 💾 **Database storage** - SQLite/PostgreSQL support for persistent data
+- ✏️ **Manual editing** - Fix extraction errors, add/edit/delete entries via REST API
 - 💰 Monthly income/expense tracking
 - 🔍 Debt accumulation analysis
 - 📊 Visual comparison of obligations vs payments
@@ -21,21 +23,45 @@ It shows you side-by-side what you earned, what you should have paid, and what y
 - 📈 Running totals showing debt accumulation over time
 - 🔍 Click any month to see detailed breakdown
 - ⚠️ Visual warnings for months with payment arrears
+- 🔄 Smart reload - PDF updates won't overwrite manual edits
+- 📝 Data source tracking - know what's from PDFs vs manually entered
 
 ## Quick Start
 
-The easiest way to get started:
+### First Time Setup
 
+**Step 1: Install dependencies**
+```bash
+pip install -r requirements.txt
+```
+
+**Step 2: Import your PDF data into the database**
+```bash
+python3 migrate_to_db.py
+```
+
+This will extract data from all your PDFs and store them in a database (SQLite by default).
+
+**Step 3: Start the application**
 ```bash
 ./start.sh
 ```
 
-This script will:
-1. Check if Python 3 is installed
-2. Install dependencies automatically if needed
-3. Start the web server
+Or manually:
+```bash
+python3 app.py
+```
 
 Then open your browser and go to: **http://localhost:5001**
+
+### Subsequent Starts
+
+After the initial migration, just run:
+```bash
+./start.sh
+```
+
+The app will load data from the database (much faster than re-parsing PDFs!).
 
 ### Manual Installation
 
@@ -102,6 +128,9 @@ Business finance/
    - `CIB/2024/` or `CIB/2025/` - Bank statements (PDF)
 
 2. Click the **"🔄 Reload Data"** button in the web interface
+3. The system will extract data from new PDFs and add them to the database
+
+**Note:** Manual edits you've made won't be overwritten!
 
 ### Analyzing Your Situation
 
@@ -110,6 +139,19 @@ Look at the **Running Totals** table to understand:
 - How much tax you were supposed to pay
 - How much you actually paid
 - **Running Debt column** shows exactly when and how debt accumulated
+
+### Manual Editing
+
+You can now manually edit, add, or delete entries using the REST API.
+
+**See DATABASE_GUIDE.md for complete CRUD API documentation.**
+
+Quick example - fix an invoice amount:
+```bash
+curl -X PUT http://localhost:5001/api/invoices/123 \
+  -H "Content-Type: application/json" \
+  -d '{"net_amount": 110000, "notes": "Corrected amount"}'
+```
 
 ## Understanding Hungarian Taxes
 
@@ -139,8 +181,44 @@ This tool tracks the following Hungarian tax types:
 
 - **Backend:** Python 3, Flask
 - **PDF Processing:** PyPDF
+- **Database:** SQLAlchemy (SQLite by default, PostgreSQL supported)
 - **Frontend:** HTML, CSS, JavaScript
-- **Data Storage:** In-memory (no database required, data extracted fresh each time)
+- **Data Storage:** Persistent database with CRUD API
+
+## Database Features
+
+### What's Stored in the Database?
+
+- **invoices** - All your issued invoices with amounts and client info
+- **nav_obligations** - Monthly tax obligations (ÁFA, TB, SZOCHO, SZJA)
+- **bank_payments** - All payments made to NAV
+- **extraction_logs** - History of PDF extraction runs
+
+### Database Files
+
+- **SQLite** (default): `finance.db` in project directory
+- **PostgreSQL**: Connect to external database (see DATABASE_GUIDE.md)
+
+### Manual Editing
+
+Full CRUD (Create, Read, Update, Delete) API available for:
+- Invoices
+- NAV obligations
+- Bank payments
+
+See **DATABASE_GUIDE.md** for complete documentation.
+
+### Backup
+
+**SQLite:**
+```bash
+cp finance.db finance_backup.db
+```
+
+**PostgreSQL:**
+```bash
+pg_dump -U finance_user finance > backup.sql
+```
 
 ## Git Repository
 

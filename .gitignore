@@ -1,3 +1,8 @@
+# Folders with sensitive data
+CIB/
+Invoices/
+NAV/
+
 # Python
 __pycache__/
 *.py[cod]

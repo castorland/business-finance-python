@@ -1,0 +1,211 @@
+┌─────────────────────────────────────────────────────────────────────┐
+│                 Business Finance Tracker Architecture               │
+│                        (Database-Enhanced Version)                  │
+└─────────────────────────────────────────────────────────────────────┘
+
+┌─────────────────────────────────────────────────────────────────────┐
+│                          USER INTERFACES                            │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Web Browser (Port 5001)          REST API Clients (curl, etc.)    │
+│  ┌─────────────────────┐         ┌──────────────────────┐         │
+│  │  Dashboard          │         │  GET /api/invoices   │         │
+│  │  - Monthly View     │         │  POST /api/invoices  │         │
+│  │  - Running Totals   │         │  PUT /api/invoices/  │         │
+│  │  - Details Modal    │         │  DELETE /api/invoices│         │
+│  │  - Reload Button    │         │  (same for obligations│         │
+│  └─────────────────────┘         │   and payments)      │         │
+│                                  └──────────────────────┘         │
+└─────────────────────────────────────────────────────────────────────┘
+                                ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│                        FLASK APPLICATION                            │
+│                            (app.py)                                 │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Web Routes:                    API Routes:                        │
+│  - /                           - /api/summary/<year>               │
+│  - /api/running/<year>         - /api/invoices (CRUD)              │
+│  - /api/details/<year>/<month> - /api/obligations (CRUD)           │
+│  - /api/reload                 - /api/payments (CRUD)              │
+│  - /api/stats                  - /api/extraction-logs              │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+                                ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│                        DATA ACCESS LAYER                            │
+│                         (database.py)                               │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Repositories:                                                      │
+│  ┌──────────────────┐  ┌──────────────────┐  ┌─────────────────┐ │
+│  │ InvoiceRepository│  │NAVObligationRepo │  │BankPaymentRepo  │ │
+│  │  - create()      │  │  - create()      │  │  - create()     │ │
+│  │  - get_by_id()   │  │  - get_by_id()   │  │  - get_by_id()  │ │
+│  │  - get_all()     │  │  - get_all()     │  │  - get_all()    │ │
+│  │  - update()      │  │  - update()      │  │  - update()     │ │
+│  │  - delete()      │  │  - delete()      │  │  - delete()     │ │
+│  │  - upsert()      │  │  - upsert()      │  │  - upsert()     │ │
+│  └──────────────────┘  └──────────────────┘  └─────────────────┘ │
+│                                                                     │
+│  Database Class:                                                    │
+│  - init_db()        - Create tables                                │
+│  - get_session()    - Session management                           │
+│  - Supports SQLite & PostgreSQL                                    │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+                                ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│                         DATABASE MODELS                             │
+│                           (models.py)                               │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Tables:                                                            │
+│  ┌─────────────┐  ┌────────────────┐  ┌──────────────┐           │
+│  │  Invoice    │  │ NAVObligation  │  │ BankPayment  │           │
+│  ├─────────────┤  ├────────────────┤  ├──────────────┤           │
+│  │ id          │  │ id             │  │ id           │           │
+│  │ invoice_num │  │ year           │  │ year         │           │
+│  │ year        │  │ month          │  │ month        │           │
+│  │ month       │  │ afa            │  │ payment_type │           │
+│  │ client      │  │ tb             │  │ amount       │           │
+│  │ net_amount  │  │ szocho         │  │ description  │           │
+│  │ vat_amount  │  │ szja           │  │ data_source  │           │
+│  │ gross_amount│  │ total          │  │ verified     │           │
+│  │ data_source │  │ has_arrears    │  │ notes        │           │
+│  │ verified    │  │ data_source    │  │ created_at   │           │
+│  │ notes       │  │ verified       │  │ updated_at   │           │
+│  │ created_at  │  │ notes          │  └──────────────┘           │
+│  │ updated_at  │  │ created_at     │                             │
+│  └─────────────┘  │ updated_at     │  ┌──────────────┐           │
+│                   └────────────────┘  │ExtractionLog │           │
+│                                       ├──────────────┤           │
+│  Enums:                               │ id           │           │
+│  - DataSource:                        │ date         │           │
+│    * pdf_extracted                    │ year         │           │
+│    * manual_entry                     │ counts       │           │
+│    * manual_edited                    │ status       │           │
+│                                       │ errors       │           │
+│                                       └──────────────┘           │
+└─────────────────────────────────────────────────────────────────────┘
+                                ↓
+┌─────────────────────────────────────────────────────────────────────┐
+│                       PHYSICAL STORAGE                              │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  SQLite (Default):              PostgreSQL (Optional):             │
+│  ┌──────────────────┐          ┌─────────────────────┐            │
+│  │  finance.db      │          │  PostgreSQL Server  │            │
+│  │  - Single file   │          │  - Network database │            │
+│  │  - No setup      │          │  - Multi-user       │            │
+│  │  - Easy backup   │          │  - Enterprise grade │            │
+│  └──────────────────┘          └─────────────────────┘            │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+                                ↑
+                                │ (Initial import)
+                                │
+┌─────────────────────────────────────────────────────────────────────┐
+│                       PDF EXTRACTION                                │
+│                        (extractor.py)                               │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Extract data from:                                                 │
+│  ┌──────────────┐  ┌──────────────┐  ┌──────────────┐            │
+│  │  Invoices/   │  │    NAV/      │  │    CIB/      │            │
+│  │  - 2024/     │  │  - 2024/     │  │  - 2024/     │            │
+│  │  - 2025/     │  │  - 2025/     │  │  - 2025/     │            │
+│  │  (PDFs)      │  │  (RTF, PDF)  │  │  (PDFs)      │            │
+│  └──────────────┘  └──────────────┘  └──────────────┘            │
+│                                                                     │
+│  Extractors:                                                        │
+│  - InvoiceExtractor    → Parse invoices                            │
+│  - NAVExtractor        → Parse tax obligations                     │
+│  - BankPaymentExtractor→ Parse bank statements                     │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+                                ↑
+                                │ (Run once)
+                                │
+┌─────────────────────────────────────────────────────────────────────┐
+│                      MIGRATION TOOL                                 │
+│                    (migrate_to_db.py)                               │
+├─────────────────────────────────────────────────────────────────────┤
+│                                                                     │
+│  Process:                                                           │
+│  1. Choose database (SQLite/PostgreSQL)                            │
+│  2. Choose years (2024, 2025, both)                                │
+│  3. Extract data from PDFs                                         │
+│  4. Import into database                                           │
+│  5. Create extraction logs                                         │
+│  6. Show verification summary                                      │
+│                                                                     │
+│  Smart Logic:                                                       │
+│  - Check for existing entries                                      │
+│  - Don't overwrite manual edits                                    │
+│  - Track data sources                                              │
+│  - Error handling and logging                                      │
+│                                                                     │
+└─────────────────────────────────────────────────────────────────────┘
+
+DATA FLOW:
+══════════
+
+1. INITIAL SETUP:
+   PDFs → migrate_to_db.py → extractor.py → database (finance.db)
+
+2. NORMAL OPERATION:
+   User → Browser → app.py → database.py → finance.db → Results
+
+3. MANUAL EDITING:
+   User → curl/API → app.py → database.py → finance.db (updated)
+
+4. RELOAD FROM PDFs:
+   User → Reload button → app.py → extractor.py → database.py
+   → finance.db (PDF entries updated, manual edits preserved)
+
+PROTECTION MECHANISM:
+═══════════════════
+
+┌─────────────────────────────────────────────────────────────────┐
+│  Entry in Database                                              │
+├─────────────────────────────────────────────────────────────────┤
+│  data_source = "pdf_extracted"  → Can be updated on reload     │
+│  data_source = "manual_entry"   → Never touched by reload      │
+│  data_source = "manual_edited"  → Protected from reload        │
+└─────────────────────────────────────────────────────────────────┘
+
+FILE STRUCTURE:
+═══════════════
+
+Business finance/
+├── app.py                    # Main application (enhanced)
+├── models.py                 # Database models (NEW)
+├── database.py               # Data access layer (NEW)
+├── extractor.py              # PDF extraction (existing)
+├── migrate_to_db.py          # Migration tool (NEW)
+├── requirements.txt          # Dependencies (updated)
+├── start.sh                  # Startup script (existing)
+├── templates/
+│   └── index.html           # Web UI (existing)
+├── finance.db               # SQLite database (created by migration)
+├── README.md                # Main docs (updated)
+├── DATABASE_GUIDE.md        # Database docs (NEW)
+├── QUICK_REFERENCE.md       # Quick guide (NEW)
+├── DATABASE_ENHANCEMENT.md  # Feature summary (NEW)
+├── IMPLEMENTATION_COMPLETE.md # This summary (NEW)
+└── ARCHITECTURE.txt         # This file (NEW)
+
+ADVANTAGES OF THIS ARCHITECTURE:
+═══════════════════════════════
+
+✅ Separation of concerns (layers)
+✅ Repository pattern for clean data access
+✅ ORM for SQL injection protection
+✅ Transaction management
+✅ Easy to test
+✅ Easy to extend
+✅ Database-agnostic (SQLite ↔ PostgreSQL)
+✅ Backward compatible (same web UI)
+✅ Manual edit protection
+✅ Audit trail built-in
